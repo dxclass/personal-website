@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>恐龙跑酷 - Dino Runner</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #f7f7f7; display: flex; align-items: center; justify-content: center; font-family: 'Courier New', monospace; }
+    canvas { display: block; border-radius: 8px; max-width: 100%; max-height: 100vh; }
+  </style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+(function() {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // Responsive sizing
+  const W = Math.min(800, window.innerWidth, 800);
+  const H = Math.min(300, W * 0.375);
+  canvas.width = W;
+  canvas.height = H;
+
+  // Game variables
+  const GROUND_Y = H - 40;
+  let score = 0;
+  let hiScore = parseInt(localStorage.getItem('dino_hi') || '0');
+  let gameSpeed = 6;
+  let gameOver = false;
+  let gameStarted = false;
+  let frameCount = 0;
+
+  // Dino
+  const dino = { x: 60, y: GROUND_Y - 50, w: 40, h: 50, vy: 0, jumping: false };
+  const GRAVITY = 0.7;
+  const JUMP_FORCE = -14;
+
+  // Obstacles
+  let obstacles = [];
+  const OBSTACLE_W = 20;
+  const OBSTACLE_H_MIN = 30;
+  const OBSTACLE_H_MAX = 50;
+  const SPAWN_RATE_START = 100;
+  let spawnTimer = 0;
+
+  // Ground offset
+  let groundOffset = 0;
+
+  // Clouds
+  let clouds = [];
+  for (let i = 0; i < 3; i++) {
+    clouds.push({ x: Math.random() * W, y: 30 + Math.random() * 70, w: 50 + Math.random() * 40 });
+  }
+
+  // Particles for score popup
+  let particles = [];
+
+  function reset() {
+    score = 0;
+    gameSpeed = 6;
+    gameOver = false;
+    gameStarted = false;
+    frameCount = 0;
+    obstacles = [];
+    spawnTimer = 0;
+    groundOffset = 0;
+    dino.y = GROUND_Y - dino.h;
+    dino.vy = 0;
+    dino.jumping = false;
+    particles = [];
+    clouds.forEach(c => { c.x = Math.random() * W; });
+  }
+
+  function jump() {
+    if (!dino.jumping) {
+      dino.vy = JUMP_FORCE;
+      dino.jumping = true;
+    }
+  }
+
+  function update() {
+    if (gameOver) return;
+    if (!gameStarted) return;
+
+    frameCount++;
+
+    // Update dino
+    dino.vy += GRAVITY;
+    dino.y += dino.vy;
+    if (dino.y >= GROUND_Y - dino.h) {
+      dino.y = GROUND_Y - dino.h;
+      dino.vy = 0;
+      dino.jumping = false;
+    }
+
+    // Spawn obstacles
+    spawnTimer--;
+    const spawnRate = Math.max(40, SPAWN_RATE_START - Math.floor(score / 100) * 3);
+    if (spawnTimer <= 0) {
+      const h = OBSTACLE_H_MIN + Math.random() * (OBSTACLE_H_MAX - OBSTACLE_H_MIN);
+      obstacles.push({ x: W + 20, y: GROUND_Y - h, w: OBSTACLE_W, h: h });
+      spawnTimer = spawnRate + Math.random() * 40;
+    }
+
+    // Move obstacles
+    for (let obs of obstacles) {
+      obs.x -= gameSpeed;
+      // Score when passing obstacle
+      if (!obs.scored && obs.x + obs.w < dino.x) {
+        obs.scored = true;
+        score++;
+        // Spawn particles
+        for (let i = 0; i < 5; i++) {
+          particles.push({ x: dino.x + dino.w / 2, y: dino.y, vx: (Math.random() - 0.5) * 2, vy: -Math.random() * 3 - 1, life: 15, color: score % 100 === 0 ? '#f59e0b' : '#2563eb' });
+        }
+      }
+    }
+    obstacles = obstacles.filter(o => o.x > -60);
+
+    // Collision detection
+    for (let obs of obstacles) {
+      if (dino.x < obs.x + obs.w && dino.x + dino.w - 8 > obs.x &&
+          dino.y + 6 < obs.y + obs.h && dino.y + dino.h > obs.y) {
+        endGame();
+        return;
+      }
+    }
+
+    // Update particles
+    particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.life--; });
+    particles = particles.filter(p => p.life > 0);
+
+    // Increase speed
+    gameSpeed = 6 + Math.floor(score / 200) * 0.5;
+
+    // Move clouds
+    clouds.forEach(c => {
+      c.x -= gameSpeed * 0.3;
+      if (c.x < -c.w) { c.x = W + 50; c.y = 30 + Math.random() * 70; }
+    });
+
+    // Ground scroll
+    groundOffset = (groundOffset + gameSpeed) % 20;
+  }
+
+  function endGame() {
+    gameOver = true;
+    if (score > hiScore) {
+      hiScore = score;
+      localStorage.setItem('dino_hi', String(hiScore));
+    }
+    // Submit score via postMessage
+    window.parent.postMessage({
+      type: 'SUBMIT_SCORE',
+      payload: { score: score }
+    }, '*');
+  }
+
+  function drawDino(x, y) {
+    ctx.fillStyle = '#374151';
+    // Body
+    ctx.fillRect(x + 8, y + 4, 24, 28);
+    // Head
+    ctx.fillRect(x + 28, y - 4, 12, 14);
+    // Eye
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x + 34, y - 2, 3, 3);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(x + 35, y - 1, 2, 2);
+    // Mouth
+    ctx.fillStyle = '#111';
+    ctx.fillRect(x + 36, y + 6, 6, 2);
+    // Legs (animated)
+    const legPhase = dino.jumping ? 0 : Math.floor(frameCount / 4) % 2;
+    ctx.fillStyle = '#374151';
+    // Back leg
+    ctx.fillRect(x + 10, y + 30, 6, 12);
+    // Front leg
+    if (legPhase === 0) {
+      ctx.fillRect(x + 22, y + 30, 6, 12);
+    } else {
+      ctx.fillRect(x + 22, y + 22, 6, 10);
+      ctx.fillRect(x + 20, y + 30, 8, 4);
+    }
+    // Tail
+    ctx.fillRect(x + 2, y + 8, 6, 4);
+    ctx.fillRect(x, y + 10, 4, 2);
+    // Arm
+    ctx.fillRect(x + 28, y + 12, 4, 6);
+    // Spikes on back
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(x + 14, y, 4, 4);
+    ctx.fillRect(x + 20, y - 2, 4, 4);
+  }
+
+  function drawCactus(x, y, w, h) {
+    ctx.fillStyle = '#16a34a';
+    // Main trunk
+    ctx.fillRect(x + w / 2 - 3, y, 6, h);
+    // Left arm
+    ctx.fillRect(x + 2, y + h * 0.3, w / 2 - 1, 5);
+    ctx.fillRect(x + 2, y + h * 0.3 - 8, 5, 10);
+    // Right arm
+    ctx.fillRect(x + w / 2 + 1, y + h * 0.5, w / 2 - 1, 5);
+    ctx.fillRect(x + w - 7, y + h * 0.5 - 10, 5, 12);
+    // Spikes
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(x + w / 2 - 5, y + 10, 4, 2);
+    ctx.fillRect(x + w / 2 + 1, y + 15, 4, 2);
+  }
+
+  function drawGround() {
+    // Ground line
+    ctx.strokeStyle = '#d1d5db';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(W, GROUND_Y);
+    ctx.stroke();
+
+    // Ground dots
+    ctx.fillStyle = '#9ca3af';
+    for (let x = -groundOffset; x < W; x += 20) {
+      ctx.fillRect(x, GROUND_Y + 6, 4, 2);
+      ctx.fillRect(x + 10, GROUND_Y + 12, 3, 2);
+    }
+
+    // Ground fill
+    ctx.fillStyle = '#f3f4f6';
+    ctx.fillRect(0, GROUND_Y + 2, W, H - GROUND_Y - 2);
+  }
+
+  function draw() {
+    // Background
+    ctx.fillStyle = '#f7f7f7';
+    ctx.fillRect(0, 0, W, H);
+
+    // Clouds
+    ctx.fillStyle = '#e5e7eb';
+    clouds.forEach(c => {
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, c.w / 2, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(c.x + c.w * 0.3, c.y - 8, c.w / 3, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(c.x - c.w * 0.2, c.y - 4, c.w / 3.5, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Ground
+    drawGround();
+
+    // Obstacles
+    obstacles.forEach(o => drawCactus(o.x, o.y, o.w, o.h));
+
+    // Dino
+    drawDino(dino.x, dino.y);
+
+    // Particles
+    particles.forEach(p => {
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = p.life / 15;
+      ctx.fillRect(p.x, p.y, 3, 3);
+    });
+    ctx.globalAlpha = 1;
+
+    // Score
+    ctx.fillStyle = '#374151';
+    ctx.font = 'bold 20px "Courier New", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(formatScore(score), W - 20, 35);
+
+    // Hi score
+    ctx.fillStyle = '#9ca3af';
+    ctx.font = '12px "Courier New", monospace';
+    ctx.fillText('HI ' + formatScore(hiScore), W - 20, 50);
+
+    // Start prompt
+    if (!gameStarted && !gameOver) {
+      ctx.fillStyle = '#6b7280';
+      ctx.font = '16px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('按空格键或点击屏幕开始游戏', W / 2, H / 2 - 10);
+    }
+
+    // Game Over overlay
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 28px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('GAME OVER', W / 2, H / 2 - 20);
+
+      ctx.font = '16px "Courier New", monospace';
+      ctx.fillText('得分: ' + formatScore(score), W / 2, H / 2 + 10);
+      ctx.fillText('最高: ' + formatScore(hiScore), W / 2, H / 2 + 32);
+
+      ctx.fillStyle = '#f59e0b';
+      ctx.font = '14px "Courier New", monospace';
+      ctx.fillText('按空格键或点击重新开始', W / 2, H / 2 + 60);
+    }
+  }
+
+  function formatScore(s) {
+    return String(s).padStart(5, '0');
+  }
+
+  function gameLoop() {
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+  }
+
+  function handleAction() {
+    if (gameOver) { reset(); }
+    else if (!gameStarted) { gameStarted = true; }
+    else { jump(); }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      handleAction();
+    }
+  });
+  canvas.addEventListener('click', handleAction);
+  canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleAction(); });
+
+  reset();
+  gameLoop();
+})();
+</script>
+</body>
+</html>

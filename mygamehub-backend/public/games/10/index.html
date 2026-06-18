@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>迷宫逃脱</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #wrap {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    max-width: 720px;
+    max-height: 900px;
+    display: flex;
+    flex-direction: column;
+  }
+  #topBar {
+    flex: 0 0 auto;
+    padding: 8px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+    background: #161b22;
+    border-bottom: 1px solid #30363d;
+    user-select: none;
+  }
+  #topBar .pill {
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-radius: 999px;
+    padding: 4px 10px;
+  }
+  #canvasWrap {
+    flex: 1 1 auto;
+    position: relative;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: #0d1117;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 20px;
+    background: rgba(13,17,23,0.85);
+    backdrop-filter: blur(4px);
+    transition: opacity .2s;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  #overlay h1 { font-size: 32px; margin-bottom: 10px; color: #58a6ff; }
+  #overlay p { font-size: 15px; margin: 6px 0; line-height: 1.6; color: #c9d1d9; }
+  #overlay .big { font-size: 22px; color: #79c0ff; margin: 8px 0; }
+  #overlay .btn {
+    margin-top: 14px;
+    padding: 10px 28px;
+    font-size: 18px;
+    color: #fff;
+    background: #238636;
+    border: 1px solid rgba(46,160,67,0.4);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  #overlay .btn:hover { background: #2ea043; }
+  #overlay .row { display: flex; gap: 10px; margin-top: 10px; }
+  #overlay .btn2 {
+    padding: 8px 18px;
+    font-size: 15px;
+    color: #e6edf3;
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  #overlay .btn2:hover { background: #30363d; }
+  #dpad {
+    flex: 0 0 auto;
+    display: none;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    padding: 8px;
+    background: #161b22;
+    border-top: 1px solid #30363d;
+  }
+  @media (hover: none) and (pointer: coarse) {
+    #dpad { display: flex; }
+  }
+  .dpad-btn {
+    width: 56px; height: 56px;
+    border-radius: 12px;
+    border: 1px solid #30363d;
+    background: #21262d;
+    color: #c9d1d9;
+    font-size: 22px;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  .dpad-btn:active { background: #30363d; }
+  .dpad-spacer { width: 56px; height: 56px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="topBar">
+    <div class="pill">关卡 <span id="levelNum">1</span></div>
+    <div class="pill">时间 <span id="timeNum">0.0</span>s</div>
+    <div class="pill">分数 <span id="scoreNum">0</span></div>
+  </div>
+  <div id="canvasWrap">
+    <canvas id="gameCanvas"></canvas>
+    <div id="overlay">
+      <h1>迷宫逃脱</h1>
+      <p>方向键 / WASD 控制角色移动</p>
+      <p>从绿色起点走到红色终点，越快分数越高</p>
+      <p>分数 = max(0, 5000 - 用时秒数 × 50)</p>
+      <div class="big">共 5 关，难度递增</div>
+      <button class="btn" id="startBtn">开始游戏</button>
+    </div>
+  </div>
+  <div id="dpad">
+    <div class="dpad-spacer"></div>
+    <div class="dpad-btn" data-key="ArrowUp">▲</div>
+    <div class="dpad-spacer"></div>
+    <div class="dpad-btn" data-key="ArrowLeft">◀</div>
+    <div class="dpad-btn" data-key="ArrowDown">▼</div>
+    <div class="dpad-btn" data-key="ArrowRight">▶</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const levelEl = document.getElementById('levelNum');
+  const timeEl = document.getElementById('timeNum');
+  const scoreEl = document.getElementById('scoreNum');
+
+  let W, H, CS;
+  function resize() {
+    const wrap = document.getElementById('canvasWrap');
+    const rect = wrap.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    canvas.style.width = rect.width + 'px';
+    canvas.style.height = rect.height + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    W = Math.floor(rect.width);
+    H = Math.floor(rect.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const MAX_LEVEL = 5;
+
+  function levelConfig(lv) {
+    const cols = 11 + (lv - 1) * 4;
+    const rows = 11 + (lv - 1) * 4;
+    return { cols, rows };
+  }
+
+  function generateMaze(cols, rows) {
+    // 确保奇数
+    const c = cols % 2 === 0 ? cols + 1 : cols;
+    const r = rows % 2 === 0 ? rows + 1 : rows;
+    const maze = Array.from({length: r}, () => Array(c).fill(1));
+    const stack = [];
+    const start = { x: 1, y: 1 };
+    maze[start.y][start.x] = 0;
+    stack.push(start);
+
+    const dirs = [
+      { dx: 0, dy: -2 },
+      { dx: 0, dy: 2 },
+      { dx: -2, dy: 0 },
+      { dx: 2, dy: 0 }
+    ];
+
+    while (stack.length) {
+      const cur = stack[stack.length - 1];
+      const neighbors = [];
+      for (const d of dirs) {
+        const nx = cur.x + d.dx;
+        const ny = cur.y + d.dy;
+        if (nx > 0 && nx < c - 1 && ny > 0 && ny < r - 1 && maze[ny][nx] === 1) {
+          neighbors.push({ nx, ny, wx: cur.x + d.dx / 2, wy: cur.y + d.dy / 2 });
+        }
+      }
+      if (neighbors.length) {
+        const pick = neighbors[Math.floor(Math.random() * neighbors.length)];
+        maze[pick.wy][pick.wx] = 0;
+        maze[pick.ny][pick.nx] = 0;
+        stack.push({ x: pick.nx, y: pick.ny });
+      } else {
+        stack.pop();
+      }
+    }
+
+    // 起点终点
+    const sx = 1, sy = 1;
+    let ex = c - 2, ey = r - 2;
+    // 确保终点可达（在生成后终点已经是0）
+    if (maze[ey][ex] !== 0) {
+      // 找最远的0
+      let best = null, bestDist = -1;
+      for (let y = 1; y < r - 1; y++) {
+        for (let x = 1; x < c - 1; x++) {
+          if (maze[y][x] === 0) {
+            const d = Math.abs(x - sx) + Math.abs(y - sy);
+            if (d > bestDist) { bestDist = d; best = { x, y }; }
+          }
+        }
+      }
+      if (best) { ex = best.x; ey = best.y; }
+    }
+
+    return { maze, start: { x: sx, y: sy }, end: { x: ex, y: ey }, cols: c, rows: r };
+  }
+
+  let state = null;
+
+  function startLevel(lv) {
+    const cfg = levelConfig(lv);
+    const data = generateMaze(cfg.cols, cfg.rows);
+    const cell = Math.min(
+      Math.floor((W - 20) / data.cols),
+      Math.floor((H - 20) / data.rows)
+    );
+    const offX = Math.floor((W - data.cols * cell) / 2);
+    const offY = Math.floor((H - data.rows * cell) / 2);
+
+    state = {
+      running: true,
+      level: lv,
+      maze: data.maze,
+      cols: data.cols,
+      rows: data.rows,
+      start: data.start,
+      end: data.end,
+      player: { x: data.start.x, y: data.start.y, tx: data.start.x, ty: data.start.y, anim: 0 },
+      cell,
+      offX,
+      offY,
+      startTime: performance.now(),
+      totalScore: state ? state.totalScore : 0,
+      keys: {},
+      moveCD: 0,
+      won: false,
+      finishTime: 0,
+      trail: []
+    };
+    overlay.classList.add('hidden');
+    updateHUD();
+  }
+
+  function startGame() {
+    state = { totalScore: 0 };
+    startLevel(1);
+  }
+
+  function updateHUD() {
+    if (!state) return;
+    levelEl.textContent = state.level;
+    const elapsed = state.won ? state.finishTime : (performance.now() - state.startTime);
+    timeEl.textContent = (elapsed / 1000).toFixed(1);
+    const levelScore = Math.max(0, Math.round(5000 - (elapsed / 1000) * 50));
+    scoreEl.textContent = state.totalScore + levelScore;
+  }
+
+  function endLevel() {
+    if (!state || state.won) return;
+    state.won = true;
+    state.finishTime = performance.now() - state.startTime;
+    const levelScore = Math.max(0, Math.round(5000 - (state.finishTime / 1000) * 50));
+    state.totalScore += levelScore;
+    updateHUD();
+
+    if (state.level >= MAX_LEVEL) {
+      window.parent.postMessage({ type: 'SUBMIT_SCORE', payload: { score: state.totalScore } }, '*');
+      overlay.innerHTML = `
+        <h1>通关成功</h1>
+        <div class="big">最终得分: ${state.totalScore}</div>
+        <p>完成全部 ${MAX_LEVEL} 关</p>
+        <p>方向键 / WASD 控制角色移动</p>
+        <div class="row">
+          <button class="btn" id="restartBtn">重新开始</button>
+        </div>
+      `;
+      overlay.classList.remove('hidden');
+      document.getElementById('restartBtn').addEventListener('click', startGame);
+    } else {
+      overlay.innerHTML = `
+        <h1>第 ${state.level} 关完成</h1>
+        <div class="big">本关得分: ${levelScore}</div>
+        <p>累计得分: ${state.totalScore}</p>
+        <div class="row">
+          <button class="btn" id="nextBtn">下一关</button>
+        </div>
+      `;
+      overlay.classList.remove('hidden');
+      document.getElementById('nextBtn').addEventListener('click', () => startLevel(state.level + 1));
+    }
+  }
+
+  function canMove(x, y) {
+    return x >= 0 && x < state.cols && y >= 0 && y < state.rows && state.maze[y][x] === 0;
+  }
+
+  function tryMove(dx, dy) {
+    if (!state || !state.running || state.won || state.moveCD > 0) return;
+    const nx = state.player.x + dx;
+    const ny = state.player.y + dy;
+    if (canMove(nx, ny)) {
+      state.player.tx = nx;
+      state.player.ty = ny;
+      state.player.anim = 1;
+      state.moveCD = 6;
+      state.trail.push({ x: state.player.x, y: state.player.y, life: 20 });
+    }
+  }
+
+  function update() {
+    if (!state || !state.running) return;
+
+    if (state.moveCD > 0) state.moveCD--;
+
+    // 平滑移动
+    const p = state.player;
+    if (p.anim > 0) {
+      p.anim -= 0.2;
+      if (p.anim <= 0) {
+        p.x = p.tx;
+        p.y = p.ty;
+        p.anim = 0;
+        if (p.x === state.end.x && p.y === state.end.y) {
+          endLevel();
+        }
+      }
+    }
+
+    // trail
+    for (let i = state.trail.length - 1; i >= 0; i--) {
+      state.trail[i].life--;
+      if (state.trail[i].life <= 0) state.trail.splice(i, 1);
+    }
+
+    updateHUD();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    if (!state) return;
+
+    const { cell, offX, offY, maze, cols, rows, player, start, end, trail } = state;
+
+    // walls and floors
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const px = offX + x * cell;
+        const py = offY + y * cell;
+        if (maze[y][x] === 1) {
+          ctx.fillStyle = '#30363d';
+          ctx.fillRect(px, py, cell, cell);
+          // 3D-ish top highlight
+          ctx.fillStyle = '#484f58';
+          ctx.fillRect(px, py, cell, Math.max(1, cell * 0.15));
+        } else {
+          ctx.fillStyle = '#0d1117';
+          ctx.fillRect(px, py, cell, cell);
+          // subtle grid
+          ctx.strokeStyle = '#161b22';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px, py, cell, cell);
+        }
+      }
+    }
+
+    // trail
+    for (const t of trail) {
+      const alpha = t.life / 20;
+      ctx.fillStyle = `rgba(88,166,255,${alpha * 0.35})`;
+      ctx.fillRect(offX + t.x * cell + 2, offY + t.y * cell + 2, cell - 4, cell - 4);
+    }
+
+    // start
+    ctx.fillStyle = '#3fb950';
+    ctx.fillRect(offX + start.x * cell + 3, offY + start.y * cell + 3, cell - 6, cell - 6);
+
+    // end
+    const pulse = Math.sin(performance.now() / 200) * 0.2 + 0.8;
+    ctx.fillStyle = `rgba(248,81,73,${pulse})`;
+    ctx.fillRect(offX + end.x * cell + 3, offY + end.y * cell + 3, cell - 6, cell - 6);
+    ctx.strokeStyle = '#f85149';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(offX + end.x * cell + 1, offY + end.y * cell + 1, cell - 2, cell - 2);
+
+    // player
+    const drawX = offX + (player.anim > 0 ? (player.x + (player.tx - player.x) * (1 - player.anim)) : player.x) * cell;
+    const drawY = offY + (player.anim > 0 ? (player.y + (player.ty - player.y) * (1 - player.anim)) : player.y) * cell;
+    const pad = Math.max(2, cell * 0.15);
+    ctx.fillStyle = '#58a6ff';
+    ctx.beginPath();
+    ctx.arc(drawX + cell / 2, drawY + cell / 2, (cell - pad * 2) / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#79c0ff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // keyboard
+  window.addEventListener('keydown', e => {
+    if (!state || !state.running || state.won) return;
+    state.keys[e.code] = true;
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','Space'].includes(e.code)) {
+      e.preventDefault();
+    }
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') tryMove(0, -1);
+    if (e.code === 'ArrowDown' || e.code === 'KeyS') tryMove(0, 1);
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') tryMove(-1, 0);
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') tryMove(1, 0);
+  });
+  window.addEventListener('keyup', e => {
+    if (state) state.keys[e.code] = false;
+  });
+
+  // dpad (touch)
+  document.querySelectorAll('.dpad-btn').forEach(btn => {
+    const key = btn.dataset.key;
+    const onDown = (e) => {
+      e.preventDefault();
+      if (!state || !state.running || state.won) return;
+      if (key === 'ArrowUp') tryMove(0, -1);
+      if (key === 'ArrowDown') tryMove(0, 1);
+      if (key === 'ArrowLeft') tryMove(-1, 0);
+      if (key === 'ArrowRight') tryMove(1, 0);
+    };
+    btn.addEventListener('pointerdown', onDown);
+    btn.addEventListener('touchstart', onDown, { passive: false });
+  });
+
+  startBtn.addEventListener('click', startGame);
+})();
+</script>
+</body>
+</html>

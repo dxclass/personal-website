@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>接金币</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; }
+  #gameContainer {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  canvas {
+    display: block;
+    background: linear-gradient(180deg, #0f3460 0%, #16213e 100%);
+    box-shadow: 0 0 20px rgba(0,0,0,0.5);
+  }
+  #ui {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    color: #fff;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 16px;
+    pointer-events: none;
+    text-shadow: 1px 1px 2px rgba(0,0,0,0.7);
+    z-index: 10;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.75);
+    color: #fff;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    z-index: 20;
+    text-align: center;
+  }
+  #overlay h1 { font-size: 48px; margin-bottom: 20px; color: #ffd700; text-shadow: 0 0 10px #ffd700; }
+  #overlay p { font-size: 20px; margin: 8px 0; }
+  #overlay .btn {
+    margin-top: 24px;
+    padding: 12px 36px;
+    font-size: 22px;
+    background: #ffd700;
+    color: #1a1a2e;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    pointer-events: auto;
+    font-weight: bold;
+    transition: transform 0.15s, box-shadow 0.15s;
+  }
+  #overlay .btn:hover { transform: scale(1.05); box-shadow: 0 0 15px #ffd700; }
+  #overlay.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <canvas id="gameCanvas"></canvas>
+  <div id="ui">
+    <div>分数: <span id="scoreVal">0</span></div>
+    <div>漏接: <span id="missVal">0</span> / <span id="maxMissVal">10</span></div>
+  </div>
+  <div id="overlay">
+    <h1>接金币</h1>
+    <p>左右方向键或鼠标移动篮子</p>
+    <p>接住天上掉落的金币，漏接过多则游戏结束</p>
+    <p>按空格键开始游戏</p>
+    <button class="btn" id="startBtn">开始游戏</button>
+  </div>
+</div>
+<script>
+(function() {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const scoreEl = document.getElementById('scoreVal');
+  const missEl = document.getElementById('missVal');
+  const maxMissEl = document.getElementById('maxMissVal');
+
+  let W, H;
+  function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W;
+    canvas.height = H;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const MAX_MISS = 10;
+  maxMissEl.textContent = MAX_MISS;
+
+  let state = 'menu'; // menu, playing, over
+  let score = 0;
+  let miss = 0;
+  let lastTime = 0;
+  let spawnTimer = 0;
+  let spawnInterval = 800;
+
+  const basket = { x: 0, y: 0, width: 100, height: 20, speed: 0, targetX: null };
+  const coins = [];
+  const particles = [];
+
+  const keys = {};
+
+  function resetGame() {
+    score = 0;
+    miss = 0;
+    coins.length = 0;
+    particles.length = 0;
+    spawnTimer = 0;
+    spawnInterval = 800;
+    basket.x = W / 2 - basket.width / 2;
+    basket.y = H - 60;
+    basket.targetX = null;
+    scoreEl.textContent = score;
+    missEl.textContent = miss;
+  }
+
+  function startGame() {
+    resetGame();
+    state = 'playing';
+    overlay.classList.add('hidden');
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function gameOver() {
+    state = 'over';
+    overlay.classList.remove('hidden');
+    overlay.querySelector('h1').textContent = '游戏结束';
+    overlay.querySelector('p:nth-of-type(1)').textContent = '最终分数: ' + score;
+    overlay.querySelector('p:nth-of-type(2)').textContent = '漏接金币: ' + miss + ' / ' + MAX_MISS;
+    overlay.querySelector('p:nth-of-type(3)').textContent = '按空格键或点击按钮重新开始';
+    startBtn.textContent = '重新开始';
+
+    window.parent.postMessage({ type: 'SUBMIT_SCORE', payload: { score: score } }, '*');
+  }
+
+  startBtn.addEventListener('click', startGame);
+
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (state === 'menu' || state === 'over') startGame();
+    }
+  });
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+  canvas.addEventListener('mousemove', e => {
+    if (state !== 'playing') return;
+    const rect = canvas.getBoundingClientRect();
+    basket.targetX = e.clientX - rect.left - basket.width / 2;
+  });
+
+  canvas.addEventListener('touchmove', e => {
+    if (state !== 'playing') return;
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    basket.targetX = touch.clientX - rect.left - basket.width / 2;
+  }, { passive: false });
+
+  function spawnCoin() {
+    const size = 24;
+    coins.push({
+      x: Math.random() * (W - size * 2) + size,
+      y: -size,
+      size: size,
+      speed: 2 + Math.random() * 2 + score * 0.05,
+      rotation: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() - 0.5) * 0.1
+    });
+  }
+
+  function createParticles(x, y, color) {
+    for (let i = 0; i < 8; i++) {
+      particles.push({
+        x: x,
+        y: y,
+        vx: (Math.random() - 0.5) * 6,
+        vy: (Math.random() - 0.5) * 6,
+        life: 1.0,
+        decay: 0.02 + Math.random() * 0.03,
+        color: color,
+        size: 3 + Math.random() * 4
+      });
+    }
+  }
+
+  function update(dt) {
+    // Basket movement
+    const moveSpeed = 8;
+    if (basket.targetX !== null) {
+      const dx = basket.targetX - basket.x;
+      if (Math.abs(dx) < moveSpeed) {
+        basket.x = basket.targetX;
+      } else {
+        basket.x += Math.sign(dx) * moveSpeed;
+      }
+    } else {
+      if (keys['ArrowLeft'] || keys['KeyA']) basket.x -= moveSpeed;
+      if (keys['ArrowRight'] || keys['KeyD']) basket.x += moveSpeed;
+    }
+    basket.x = Math.max(0, Math.min(W - basket.width, basket.x));
+    basket.y = H - 60;
+
+    // Spawn coins
+    spawnTimer += dt;
+    if (spawnTimer >= spawnInterval) {
+      spawnCoin();
+      spawnTimer = 0;
+      spawnInterval = Math.max(300, 800 - score * 10);
+    }
+
+    // Update coins
+    for (let i = coins.length - 1; i >= 0; i--) {
+      const c = coins[i];
+      c.y += c.speed;
+      c.rotation += c.rotSpeed;
+
+      // Collision with basket
+      if (
+        c.y + c.size >= basket.y &&
+        c.y - c.size <= basket.y + basket.height &&
+        c.x + c.size >= basket.x &&
+        c.x - c.size <= basket.x + basket.width
+      ) {
+        score++;
+        scoreEl.textContent = score;
+        createParticles(c.x, c.y, '#ffd700');
+        coins.splice(i, 1);
+        continue;
+      }
+
+      // Missed
+      if (c.y - c.size > H) {
+        miss++;
+        missEl.textContent = miss;
+        createParticles(c.x, H - 10, '#ff4444');
+        coins.splice(i, 1);
+        if (miss >= MAX_MISS) {
+          gameOver();
+          return;
+        }
+      }
+    }
+
+    // Update particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life -= p.decay;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  function drawCoin(x, y, size, rotation) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    // Outer gold
+    ctx.beginPath();
+    ctx.arc(0, 0, size, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd700';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#b8860b';
+    ctx.stroke();
+    // Inner detail
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.7, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffec8b';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffd700';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawBasket(x, y, w, h) {
+    ctx.save();
+    // Basket body
+    ctx.fillStyle = '#8b4513';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#5c2e0b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    // Rim
+    ctx.fillStyle = '#a0522d';
+    ctx.fillRect(x - 4, y, w + 8, 6);
+    ctx.strokeRect(x - 4, y, w + 8, 6);
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    // Background stars
+    ctx.save();
+    for (let i = 0; i < 50; i++) {
+      const sx = (i * 137.5) % W;
+      const sy = (i * 89.7) % H;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Draw basket
+    drawBasket(basket.x, basket.y, basket.width, basket.height);
+
+    // Draw coins
+    for (const c of coins) {
+      drawCoin(c.x, c.y, c.size, c.rotation);
+    }
+
+    // Draw particles
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = p.life;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function loop(timestamp) {
+    if (state !== 'playing') return;
+    const dt = timestamp - lastTime;
+    lastTime = timestamp;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // Initial draw for menu background
+  function drawMenuBg() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    for (let i = 0; i < 50; i++) {
+      const sx = (i * 137.5) % W;
+      const sy = (i * 89.7) % H;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  drawMenuBg();
+})();
+</script>
+</body>
+</html>

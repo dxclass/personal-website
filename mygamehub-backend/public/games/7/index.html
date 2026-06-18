@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>记忆翻牌</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #1a1a2e;
+      color: #fff;
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      overflow: hidden;
+      display: flex; flex-direction: column; align-items: center;
+    }
+    #gameTitle {
+      margin-top: 10px;
+      font-size: 22px;
+      letter-spacing: 2px;
+    }
+    #infoBar {
+      margin-top: 6px;
+      font-size: 14px;
+      color: #ccc;
+      display: flex; gap: 16px;
+    }
+    #canvasWrap {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 10px;
+    }
+    canvas {
+      background: #16213e;
+      border-radius: 12px;
+      box-shadow: 0 0 20px rgba(0,0,0,0.5);
+      max-width: 100%;
+      max-height: 100%;
+    }
+    #overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.75);
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 10;
+    }
+    #overlay.active { display: flex; }
+    #overlay h2 { font-size: 28px; margin-bottom: 12px; }
+    #overlay p { font-size: 16px; margin-bottom: 20px; color: #ddd; }
+    #overlay button {
+      padding: 10px 28px;
+      font-size: 16px;
+      border: none;
+      border-radius: 8px;
+      background: #0f3460;
+      color: #fff;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    #overlay button:hover { background: #e94560; }
+    #hint {
+      margin-bottom: 8px;
+      font-size: 13px;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameTitle">记忆翻牌</div>
+  <div id="infoBar">
+    <span>步数：<b id="steps">0</b></span>
+    <span>分数：<b id="score">1000</b></span>
+    <span>已匹配：<b id="matched">0</b>/8</span>
+  </div>
+  <div id="hint">点击卡片翻开，翻开两张相同的牌即可匹配</div>
+  <div id="canvasWrap">
+    <canvas id="gameCanvas"></canvas>
+  </div>
+
+  <div id="overlay">
+    <h2 id="endTitle">游戏结束</h2>
+    <p id="endText"></p>
+    <button id="restartBtn">重新开始</button>
+  </div>
+
+  <script>
+    (function() {
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+      const stepsEl = document.getElementById('steps');
+      const scoreEl = document.getElementById('score');
+      const matchedEl = document.getElementById('matched');
+      const overlay = document.getElementById('overlay');
+      const endTitle = document.getElementById('endTitle');
+      const endText = document.getElementById('endText');
+      const restartBtn = document.getElementById('restartBtn');
+
+      const COLS = 4;
+      const ROWS = 4;
+      const TOTAL_PAIRS = 8;
+
+      const EMOJIS = ['🍎','🍌','🍇','🍉','🍒','🍓','🍍','🥝'];
+
+      let W, H, cardW, cardH, padX, padY, offsetX, offsetY;
+      let cards = [];
+      let steps = 0;
+      let matchedCount = 0;
+      let flippedCards = [];
+      let isLocked = false;
+      let gameOver = false;
+      let animatingCards = new Map();
+
+      function resize() {
+        const wrap = document.getElementById('canvasWrap');
+        const maxW = wrap.clientWidth - 20;
+        const maxH = wrap.clientHeight - 20;
+        const aspect = (COLS + 1) / (ROWS + 1);
+        let cw = maxW;
+        let ch = cw / aspect;
+        if (ch > maxH) { ch = maxH; cw = ch * aspect; }
+        W = Math.floor(cw);
+        H = Math.floor(ch);
+        canvas.width = W;
+        canvas.height = H;
+        padX = W * 0.04;
+        padY = H * 0.04;
+        cardW = (W - padX * (COLS + 1)) / COLS;
+        cardH = (H - padY * (ROWS + 1)) / ROWS;
+        offsetX = padX;
+        offsetY = padY;
+        draw();
+      }
+
+      function shuffle(arr) {
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+      }
+
+      function initGame() {
+        cards = [];
+        steps = 0;
+        matchedCount = 0;
+        flippedCards = [];
+        isLocked = false;
+        gameOver = false;
+        animatingCards.clear();
+        overlay.classList.remove('active');
+        updateUI();
+
+        const pool = [];
+        for (let i = 0; i < TOTAL_PAIRS; i++) {
+          pool.push({ id: i, emoji: EMOJIS[i], matched: false, flipped: false });
+          pool.push({ id: i, emoji: EMOJIS[i], matched: false, flipped: false });
+        }
+        shuffle(pool);
+        let idx = 0;
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            const card = pool[idx++];
+            card.r = r;
+            card.c = c;
+            card.flipProgress = 0;
+            cards.push(card);
+          }
+        }
+        resize();
+      }
+
+      function updateUI() {
+        stepsEl.textContent = steps;
+        matchedEl.textContent = matchedCount;
+        const score = Math.max(0, 1000 - steps * 10);
+        scoreEl.textContent = score;
+      }
+
+      function getCardRect(card) {
+        const x = offsetX + card.c * (cardW + padX);
+        const y = offsetY + card.r * (cardH + padY);
+        return { x, y, w: cardW, h: cardH };
+      }
+
+      function drawRoundedRect(x, y, w, h, r, fill, stroke) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+      }
+
+      function drawCard(card) {
+        const rect = getCardRect(card);
+        const { x, y, w, h } = rect;
+        const r = Math.min(w, h) * 0.08;
+
+        let progress = card.flipProgress;
+        if (animatingCards.has(card)) {
+          progress = animatingCards.get(card);
+        }
+
+        const scaleX = Math.abs(Math.cos(progress * Math.PI));
+        const cx = x + w / 2;
+        const cy = y + h / 2;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scaleX, 1);
+
+        if (progress < 0.5) {
+          drawRoundedRect(-w/2, -h/2, w, h, r, '#0f3460', '#1a1a2e');
+          ctx.fillStyle = '#e94560';
+          ctx.font = `${Math.floor(h * 0.35)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('?', 0, 0);
+        } else {
+          const bg = card.matched ? '#2ecc71' : '#fff';
+          drawRoundedRect(-w/2, -h/2, w, h, r, bg, card.matched ? '#27ae60' : '#0f3460');
+          ctx.fillStyle = '#1a1a2e';
+          ctx.font = `${Math.floor(h * 0.5)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(card.emoji, 0, 0);
+        }
+
+        ctx.restore();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, W, H);
+        for (const card of cards) {
+          drawCard(card);
+        }
+      }
+
+      function animateFlip(card, targetProgress, duration = 250, onDone) {
+        const start = performance.now();
+        const from = card.flipProgress;
+        function step(now) {
+          const t = Math.min(1, (now - start) / duration);
+          const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+          const val = from + (targetProgress - from) * ease;
+          animatingCards.set(card, val);
+          draw();
+          if (t < 1) {
+            requestAnimationFrame(step);
+          } else {
+            animatingCards.delete(card);
+            card.flipProgress = targetProgress;
+            draw();
+            if (onDone) onDone();
+          }
+        }
+        requestAnimationFrame(step);
+      }
+
+      function onCardClick(card) {
+        if (gameOver || isLocked || card.flipped || card.matched) return;
+        if (flippedCards.length >= 2) return;
+
+        card.flipped = true;
+        flippedCards.push(card);
+        animateFlip(card, 1, 200, () => {
+          if (flippedCards.length === 2) {
+            steps++;
+            updateUI();
+            checkMatch();
+          }
+        });
+      }
+
+      function checkMatch() {
+        isLocked = true;
+        const [a, b] = flippedCards;
+        if (a.id === b.id) {
+          a.matched = true;
+          b.matched = true;
+          matchedCount++;
+          updateUI();
+          flippedCards = [];
+          isLocked = false;
+          if (matchedCount === TOTAL_PAIRS) {
+            setTimeout(endGame, 400);
+          }
+        } else {
+          setTimeout(() => {
+            a.flipped = false;
+            b.flipped = false;
+            animateFlip(a, 0, 200);
+            animateFlip(b, 0, 200, () => {
+              flippedCards = [];
+              isLocked = false;
+            });
+          }, 600);
+        }
+      }
+
+      function endGame() {
+        gameOver = true;
+        const score = Math.max(0, 1000 - steps * 10);
+        endTitle.textContent = '恭喜通关！';
+        endText.textContent = `翻牌步数：${steps} 步，最终得分：${score} 分`;
+        overlay.classList.add('active');
+        window.parent.postMessage({ type: 'SUBMIT_SCORE', payload: { score: score } }, '*');
+      }
+
+      function getCardAt(px, py) {
+        for (const card of cards) {
+          const rect = getCardRect(card);
+          if (px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h) {
+            return card;
+          }
+        }
+        return null;
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        const x = (e.clientX - rect.left) * scaleX;
+        const y = (e.clientY - rect.top) * scaleY;
+        const card = getCardAt(x, y);
+        if (card) onCardClick(card);
+      });
+
+      restartBtn.addEventListener('click', initGame);
+      window.addEventListener('resize', resize);
+
+      initGame();
+    })();
+  </script>
+</body>
+</html>

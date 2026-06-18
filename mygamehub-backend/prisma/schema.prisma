@@ -1,0 +1,95 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "darwin"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             Int              @id @default(autoincrement())
+  username       String           @unique
+  email          String           @unique
+  password       String
+  role           String           @default("user")
+  avatar         String?
+  createdAt      DateTime         @default(now())
+  comments       Comment[]
+  favorites      Favorite[]
+  scores         Score[]
+  communityPosts CommunityPost[]
+  workshopIdeas  WorkshopIdea[]
+}
+
+model Game {
+  id          Int        @id @default(autoincrement())
+  title       String
+  description String
+  category    String
+  coverUrl    String?
+  gameUrl     String?
+  playCount   Int        @default(0)
+  likeCount   Int        @default(0)
+  uploaderId  Int
+  status      String     @default("published")
+  createdAt   DateTime   @default(now())
+  comments    Comment[]
+  favorites   Favorite[]
+  scores      Score[]
+}
+
+model Comment {
+  id        Int      @id @default(autoincrement())
+  content   String
+  gameId    Int
+  userId    Int
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+  game      Game     @relation(fields: [gameId], references: [id])
+}
+
+model Favorite {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  gameId    Int
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+  game      Game     @relation(fields: [gameId], references: [id])
+
+  @@unique([userId, gameId])
+}
+
+model Score {
+  id        Int      @id @default(autoincrement())
+  score     Int
+  gameId    Int
+  userId    Int
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id])
+  game      Game     @relation(fields: [gameId], references: [id])
+}
+
+model CommunityPost {
+  id        Int      @id @default(autoincrement())
+  title     String
+  content   String
+  category  String   @default("讨论")
+  userId    Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id])
+}
+
+model WorkshopIdea {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String
+  category    String   @default("创意")
+  status      String   @default("pending")
+  userId      Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id])
+}

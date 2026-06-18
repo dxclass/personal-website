@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>数字华容道</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #1a1a2e;
+    color: #eee;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    overflow: hidden;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  #game-title {
+    margin-top: 10px;
+    font-size: 22px;
+    font-weight: bold;
+    color: #00d4ff;
+    text-shadow: 0 0 8px rgba(0,212,255,0.5);
+  }
+  #info-bar {
+    margin-top: 6px;
+    display: flex; gap: 20px; align-items: center;
+    font-size: 14px;
+  }
+  #info-bar span { color: #ffd700; }
+  #btn-shuffle, #btn-restart {
+    padding: 6px 14px;
+    border: none; border-radius: 6px;
+    background: #00d4ff; color: #1a1a2e;
+    font-size: 14px; font-weight: bold; cursor: pointer;
+    transition: transform 0.1s;
+  }
+  #btn-shuffle:active, #btn-restart:active { transform: scale(0.95); }
+  #canvas-container {
+    flex: 1;
+    width: 100%;
+    display: flex; justify-content: center; align-items: center;
+    padding: 10px;
+  }
+  canvas { touch-action: none; }
+  #overlay {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.85);
+    display: none; flex-direction: column; justify-content: center; align-items: center;
+    z-index: 10;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { font-size: 28px; color: #00ff88; margin-bottom: 10px; }
+  #overlay p { font-size: 16px; margin-bottom: 20px; }
+  #overlay button {
+    padding: 10px 24px; border: none; border-radius: 8px;
+    background: #00d4ff; color: #1a1a2e;
+    font-size: 16px; font-weight: bold; cursor: pointer;
+  }
+  #instructions {
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: #aaa;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="game-title">数字华容道</div>
+<div id="info-bar">
+  <div>步数: <span id="steps">0</span></div>
+  <div>分数: <span id="score">10000</span></div>
+  <button id="btn-shuffle">重新打乱</button>
+  <button id="btn-restart">重新开始</button>
+</div>
+<div id="instructions">点击与空格相邻的方块进行移动，将数字按 1-15 顺序排列</div>
+<div id="canvas-container">
+  <canvas id="gameCanvas"></canvas>
+</div>
+
+<div id="overlay">
+  <h2 id="end-title">游戏结束</h2>
+  <p id="end-msg"></p>
+  <button id="btn-play-again">再来一局</button>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const stepsEl = document.getElementById('steps');
+  const scoreEl = document.getElementById('score');
+  const overlay = document.getElementById('overlay');
+  const endTitle = document.getElementById('end-title');
+  const endMsg = document.getElementById('end-msg');
+  const btnShuffle = document.getElementById('btn-shuffle');
+  const btnRestart = document.getElementById('btn-restart');
+  const btnPlayAgain = document.getElementById('btn-play-again');
+
+  const SIZE = 4;
+  let tiles = []; // 1..15, 0 means empty
+  let emptyIndex = 15;
+  let steps = 0;
+  let gameOver = false;
+  let cellSize = 0;
+  let gap = 6;
+  let boardOffsetX = 0;
+  let boardOffsetY = 0;
+
+  function resize() {
+    const container = document.getElementById('canvas-container');
+    const maxSize = Math.min(container.clientWidth, container.clientHeight) - 20;
+    const size = Math.max(280, Math.min(maxSize, 520));
+    canvas.width = size;
+    canvas.height = size;
+    canvas.style.width = size + 'px';
+    canvas.style.height = size + 'px';
+    cellSize = (size - gap * (SIZE + 1)) / SIZE;
+    boardOffsetX = gap;
+    boardOffsetY = gap;
+    draw();
+  }
+
+  function initBoard() {
+    tiles = [];
+    for (let i = 1; i <= 15; i++) tiles.push(i);
+    tiles.push(0);
+    emptyIndex = 15;
+    steps = 0;
+    gameOver = false;
+    updateInfo();
+    hideOverlay();
+  }
+
+  function isSolved() {
+    for (let i = 0; i < 15; i++) {
+      if (tiles[i] !== i + 1) return false;
+    }
+    return tiles[15] === 0;
+  }
+
+  function getNeighbors(idx) {
+    const r = Math.floor(idx / SIZE);
+    const c = idx % SIZE;
+    const neighbors = [];
+    if (r > 0) neighbors.push(idx - SIZE);
+    if (r < SIZE - 1) neighbors.push(idx + SIZE);
+    if (c > 0) neighbors.push(idx - 1);
+    if (c < SIZE - 1) neighbors.push(idx + 1);
+    return neighbors;
+  }
+
+  function shuffleBoard() {
+    // Ensure solvable by simulating random valid moves
+    let moves = 0;
+    const totalShuffle = 1200;
+    let lastMove = -1;
+    while (moves < totalShuffle) {
+      const neighbors = getNeighbors(emptyIndex);
+      // avoid undoing immediately
+      const candidates = neighbors.filter(n => n !== lastMove);
+      const pick = candidates.length > 0 ? candidates : neighbors;
+      const next = pick[Math.floor(Math.random() * pick.length)];
+      // swap
+      tiles[emptyIndex] = tiles[next];
+      tiles[next] = 0;
+      lastMove = emptyIndex;
+      emptyIndex = next;
+      moves++;
+    }
+    steps = 0;
+    gameOver = false;
+    updateInfo();
+    hideOverlay();
+    draw();
+  }
+
+  function moveTile(idx) {
+    if (gameOver) return;
+    const neighbors = getNeighbors(emptyIndex);
+    if (!neighbors.includes(idx)) return;
+    tiles[emptyIndex] = tiles[idx];
+    tiles[idx] = 0;
+    emptyIndex = idx;
+    steps++;
+    updateInfo();
+    draw();
+    if (isSolved()) {
+      endGame(true);
+    }
+  }
+
+  function computeScore() {
+    return Math.max(0, 10000 - steps * 20);
+  }
+
+  function updateInfo() {
+    stepsEl.textContent = steps;
+    scoreEl.textContent = computeScore();
+  }
+
+  function endGame(solved) {
+    gameOver = true;
+    const score = computeScore();
+    if (solved) {
+      endTitle.textContent = '恭喜通关！';
+      endTitle.style.color = '#00ff88';
+    } else {
+      endTitle.textContent = '游戏结束';
+      endTitle.style.color = '#ff5555';
+    }
+    endMsg.textContent = `步数: ${steps}    分数: ${score}`;
+    overlay.classList.add('show');
+    window.parent.postMessage({ type: 'SUBMIT_SCORE', payload: { score: score } }, '*');
+  }
+
+  function hideOverlay() {
+    overlay.classList.remove('show');
+  }
+
+  function drawRoundedRect(x, y, w, h, r, fill, stroke) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // board background
+    drawRoundedRect(0, 0, canvas.width, canvas.height, 12, '#16213e', '#0f3460');
+
+    for (let i = 0; i < tiles.length; i++) {
+      const r = Math.floor(i / SIZE);
+      const c = i % SIZE;
+      const x = boardOffsetX + c * (cellSize + gap);
+      const y = boardOffsetY + r * (cellSize + gap);
+      if (tiles[i] === 0) {
+        // empty slot
+        drawRoundedRect(x, y, cellSize, cellSize, 8, '#0f3460', '#1a1a2e');
+      } else {
+        const val = tiles[i];
+        const hue = 200 + (val - 1) * 10;
+        const color = `hsl(${hue}, 70%, 55%)`;
+        const shadow = `hsl(${hue}, 70%, 35%)`;
+        // tile shadow
+        ctx.fillStyle = shadow;
+        drawRoundedRect(x + 2, y + 3, cellSize, cellSize, 8);
+        // tile body
+        drawRoundedRect(x, y, cellSize, cellSize, 8, color, '#ffffff33');
+        // number
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const fontSize = Math.max(16, Math.floor(cellSize * 0.45));
+        ctx.font = `bold ${fontSize}px "Microsoft YaHei", sans-serif`;
+        ctx.fillText(String(val), x + cellSize / 2, y + cellSize / 2 + 1);
+      }
+    }
+  }
+
+  function getTileIndexFromPoint(px, py) {
+    for (let i = 0; i < tiles.length; i++) {
+      const r = Math.floor(i / SIZE);
+      const c = i % SIZE;
+      const x = boardOffsetX + c * (cellSize + gap);
+      const y = boardOffsetY + r * (cellSize + gap);
+      if (px >= x && px <= x + cellSize && py >= y && py <= y + cellSize) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function handleInput(px, py) {
+    if (gameOver) return;
+    const idx = getTileIndexFromPoint(px, py);
+    if (idx >= 0) moveTile(idx);
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    const rect = canvas.getBoundingClientRect();
+    handleInput(e.clientX - rect.left, e.clientY - rect.top);
+  });
+
+  btnShuffle.addEventListener('click', () => {
+    shuffleBoard();
+  });
+
+  btnRestart.addEventListener('click', () => {
+    initBoard();
+    shuffleBoard();
+  });
+
+  btnPlayAgain.addEventListener('click', () => {
+    initBoard();
+    shuffleBoard();
+  });
+
+  window.addEventListener('resize', resize);
+
+  initBoard();
+  resize();
+  shuffleBoard();
+})();
+</script>
+</body>
+</html>

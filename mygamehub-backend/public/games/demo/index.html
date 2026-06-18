@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>点击得分游戏</title>
+  <style>
+    body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); margin: 0; }
+    h1 { color: white; margin-bottom: 20px; }
+    .score { font-size: 48px; color: white; margin-bottom: 20px; }
+    button { padding: 20px 40px; font-size: 24px; background: white; border: none; border-radius: 10px; cursor: pointer; transition: transform 0.1s; }
+    button:hover { transform: scale(1.1); }
+    button:active { transform: scale(0.9); }
+    .submit { margin-top: 20px; padding: 10px 20px; font-size: 16px; background: #4CAF50; color: white; border-radius: 5px; }
+  </style>
+</head>
+<body>
+  <h1>点击得分游戏</h1>
+  <div class="score">得分: <span id="score">0</span></div>
+  <button onclick="addScore()">点击 +1</button>
+  <button class="submit" onclick="submitScore()">提交分数</button>
+  <script>
+    let score = 0;
+    function addScore() { score++; document.getElementById('score').textContent = score; }
+    function submitScore() {
+      if (score > 0) {
+        window.parent.postMessage({ type: 'SUBMIT_SCORE', payload: { score } }, '*');
+        alert('分数已提交: ' + score);
+      } else { alert('请先获得分数再提交'); }
+    }
+  </script>
+</body>
+</html>
